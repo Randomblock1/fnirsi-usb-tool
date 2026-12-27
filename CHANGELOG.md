@@ -56,7 +56,8 @@ Notable changes to this project. The format follows
 - GUI: closing the window or disconnecting could take 5 s, and reconnecting
   could collide with the previous connection.
 - GUI: hovering showed the next reading rather than the nearest.
-- Missing USB data shows up as a gap in time instead of shortening the recording.
+- Missing or rejected USB data shows up as a gap in time instead of shortening
+  the recording.
 - Corrupt `.cfn` files could crash the program by requesting absurd amounts of
   memory. Files without a power channel read as 0 W.
 - Firmware versions are parsed correctly from file names with other "v"s in them.

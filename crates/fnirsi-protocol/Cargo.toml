@@ -21,7 +21,7 @@ uuid = "1"
 futures-util = "0.3"
 anyhow = "1.0"
 csv = "1.4"
-rust_xlsxwriter = { version = "0.94", features = ["constant_memory"] }
+rust_xlsxwriter = { version = "0.107", features = ["constant_memory"] }
 calamine = "0.34"
 arrow-array = { version = "58", optional = true }
 parquet = { version = "58", features = ["arrow"], optional = true }

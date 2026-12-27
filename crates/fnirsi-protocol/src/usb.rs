@@ -121,6 +121,7 @@ impl UsbDevice {
             Err(ProtocolError::NotDataPacket(_)) => Ok(None),
             Err(e) => {
                 warn!("Dropped a packet: {e}");
+                self.clock.skip(Instant::now());
                 Ok(None)
             }
         }

@@ -233,16 +233,20 @@ impl Recorder {
     /// Complete the output and print a summary. Runs even if recording failed,
     /// so that unplugging the meter doesn't cost the data recorded so far.
     fn finish(self, result: Result<()>) -> Result<()> {
-        if let Output::File(writer) = self.output {
-            writer.finish().context("Failed to complete the file")?;
-        }
+        let finished = match self.output {
+            Output::File(writer) => writer.finish().context("Failed to complete the file"),
+            Output::Json | Output::Table => Ok(()),
+        };
         eprintln!(
             "{} Energy: {:.4} Wh  |  Capacity: {:.2} mAh",
             "●".cyan().bold(),
             self.totals.energy_wh(),
             self.totals.capacity_mah(),
         );
-        result
+        match (result, finished) {
+            (Err(e), Err(file_error)) => Err(e.context(format!("{file_error:#}"))),
+            (result, finished) => result.and(finished),
+        }
     }
 }
 

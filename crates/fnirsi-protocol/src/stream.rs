@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 
 /// Time between consecutive USB samples (100 Hz).
 const USB_SAMPLE_MS: u64 = 10;
+/// Time covered by one USB packet.
+const USB_PACKET_MS: u64 = SAMPLES_PER_PACKET as u64 * USB_SAMPLE_MS;
 
 /// Silence longer than this is a real gap in the data, not transfer jitter.
 const STALL_THRESHOLD: Duration = Duration::from_secs(1);
@@ -25,19 +27,32 @@ pub struct SampleClock {
 }
 
 impl SampleClock {
+    /// Timestamp a packet's samples.
     pub fn stamp(&mut self, packet: &mut SamplePacket, arrived: Instant) {
+        let start = self.next_packet(arrived);
+        for (i, sample) in (0..).zip(packet) {
+            sample.timestamp_ms = start + i * USB_SAMPLE_MS;
+        }
+    }
+
+    /// Account for a packet that arrived but was unusable, so that the ones
+    /// after it don't move up into its place.
+    pub fn skip(&mut self, arrived: Instant) {
+        self.next_packet(arrived);
+    }
+
+    /// Start time of a packet arriving now.
+    fn next_packet(&mut self, arrived: Instant) -> u64 {
         if let Some(previous) = self.last_arrival {
             let silence = arrived.duration_since(previous);
             if silence > STALL_THRESHOLD {
-                let expected = SAMPLES_PER_PACKET as u64 * USB_SAMPLE_MS;
-                self.next_ms += silence.as_millis() as u64 - expected;
+                self.next_ms += silence.as_millis() as u64 - USB_PACKET_MS;
             }
         }
         self.last_arrival = Some(arrived);
-        for sample in packet {
-            sample.timestamp_ms = self.next_ms;
-            self.next_ms += USB_SAMPLE_MS;
-        }
+        let start = self.next_ms;
+        self.next_ms += USB_PACKET_MS;
+        start
     }
 }
 
@@ -137,6 +152,27 @@ mod tests {
         timestamps(&mut clock, t0);
         let after = timestamps(&mut clock, t0 + Duration::from_secs(5));
         assert_eq!(after, [5000, 5010, 5020, 5030]);
+    }
+
+    /// Every other packet fails its CRC check: four seconds of recording must
+    /// not shrink to two.
+    #[test]
+    fn clock_accounts_for_rejected_packets() {
+        let mut clock = SampleClock::default();
+        let t0 = Instant::now();
+        for n in 0..50 {
+            let at = |ms| t0 + Duration::from_millis(ms);
+            assert_eq!(timestamps(&mut clock, at(n * 80))[0], n * 80);
+            clock.skip(at(n * 80 + 40));
+        }
+        // Rejected packets are arrivals too, so this isn't a stall on top.
+        let mut clock = SampleClock::default();
+        timestamps(&mut clock, t0);
+        for n in 1..100 {
+            clock.skip(t0 + Duration::from_millis(n * 40));
+        }
+        let after = timestamps(&mut clock, t0 + Duration::from_secs(4));
+        assert_eq!(after[0], 4000);
     }
 
     fn kept(ratio: f64, n: usize) -> Vec<usize> {

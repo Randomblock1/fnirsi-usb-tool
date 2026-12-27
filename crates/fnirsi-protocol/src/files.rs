@@ -334,7 +334,7 @@ impl XlsxSink {
 
     fn start_sheet(&mut self) -> Result<()> {
         // Constant memory mode spools finished rows to a temporary file.
-        let sheet = self.workbook.add_worksheet_with_constant_memory();
+        let sheet = self.workbook.add_worksheet_with_constant_memory()?;
         sheet.write_row(0, 0, COLUMNS[..self.columns].iter().copied())?;
         self.rows = 1;
         Ok(())
