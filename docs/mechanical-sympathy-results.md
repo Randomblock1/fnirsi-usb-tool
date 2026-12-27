@@ -1,11 +1,10 @@
 # Mechanical-sympathy experiment results
 
 Every non-refuted idea from [mechanical-sympathy-ideas.md](mechanical-sympathy-ideas.md)
-was implemented in its own isolated git worktree (uncommitted — nothing merged), then
+was implemented in its own isolated git worktree, then
 independently adversarially reviewed: diff read in full, tests and clippy re-run without
-trusting the implementer, edge cases hunted. Worktrees live at
-`.claude/worktrees/wf_8b1027a9-7c2-{1..17}` under the main repo; each holds its diff as
-uncommitted working-tree changes.
+trusting the implementer, edge cases hunted. The
+"Worktree" column below is just the experiment's number.
 
 **Scoreboard: 17/17 implemented — 12 adopt, 3 adopt-with-fixes, 1 rejected (real deadlock
 found in review), 1 build-config experiment with mixed evidence.**
@@ -18,7 +17,7 @@ found in review), 1 build-config experiment with mixed evidence.**
 | A1 | Kill per-frame `Vec<f64>` collect | `-1` | yes | removes ~1.6 MB alloc/frame/plot; ~9–19% of per-plot cost |
 | C3 | XLSX resolve columns once | `-9` | yes | 12.5–14× on lookup step; **1.65–2× end-to-end `read_xlsx`** |
 | C4 | Parquet hoist type dispatch | `-10` | yes | ~4× on dispatch (micro); end-to-end I/O-bound |
-| C1 | Reciprocal multiplies | `-7` | yes | ASM-verified: 21 `fdiv` → 0, bonus SIMD `fmul.4s` over the 4 samples |
+| C1 | Reciprocal multiplies | `-7` | reverted later | ASM-verified: 21 `fdiv` → 0, but 1-ulp errors made ~30% of V/I readings print as noisy decimals in exports |
 | A3 | Hot/cold `PlotSample` split | `-3` | yes | 40→32 B scan stride (−20% bytes/scan); memory-neutral; size pinned by const assert |
 | B1 | Reserve before import | `-4` | yes | no bench (cold path); one alloc per deque instead of ~log n doublings |
 | B2 | Countdown decimator | `-5` | yes | unmeasurable at 100 Hz; div removed; resync nuance (below) |

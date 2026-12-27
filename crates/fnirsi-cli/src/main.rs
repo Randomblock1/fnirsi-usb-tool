@@ -342,7 +342,7 @@ impl LogOutput {
                     if self.include_usb_fields {
                         w.serialize(s)?;
                     } else {
-                        w.serialize(fnirsi_protocol::csv_utils::BleSampleView::from(s))?;
+                        w.serialize(fnirsi_protocol::csv_utils::BleSampleView::from(*s))?;
                     }
                 }
             }
@@ -351,7 +351,7 @@ impl LogOutput {
                     if self.include_usb_fields {
                         serde_json::to_writer(&mut *w, s)?;
                     } else {
-                        serde_json::to_writer(&mut *w, &csv_utils::BleSampleView::from(s))?;
+                        serde_json::to_writer(&mut *w, &csv_utils::BleSampleView::from(*s))?;
                     }
                     w.write_all(b"\n")?;
                 }
@@ -369,7 +369,7 @@ impl LogOutput {
                 } else {
                     println!(
                         "{}",
-                        serde_json::to_string(&csv_utils::BleSampleView::from(s))?
+                        serde_json::to_string(&csv_utils::BleSampleView::from(*s))?
                     );
                 }
             }
@@ -413,7 +413,7 @@ impl LogOutput {
                 OutputFormat::Xlsx => {
                     fnirsi_protocol::csv_utils::write_xlsx(
                         path,
-                        self.buffered_samples.iter(),
+                        self.buffered_samples.iter().copied(),
                         self.include_usb_fields,
                     )?;
                 }
@@ -421,7 +421,7 @@ impl LogOutput {
                 OutputFormat::Parquet => {
                     fnirsi_protocol::csv_utils::write_parquet(
                         path,
-                        self.buffered_samples.iter(),
+                        self.buffered_samples.iter().copied(),
                         self.include_usb_fields,
                     )?;
                 }
@@ -769,11 +769,11 @@ fn read_samples_from_path(path: &std::path::Path) -> Result<Vec<Sample>> {
 
 fn write_samples_to_path(path: &std::path::Path, samples: &[Sample]) -> Result<()> {
     match OutputFormat::from_path(path)? {
-        OutputFormat::Csv => csv_utils::write_csv(path, samples.iter(), true),
-        OutputFormat::Jsonl => csv_utils::write_jsonl(path, samples.iter(), true),
-        OutputFormat::Xlsx => csv_utils::write_xlsx(path, samples.iter(), true),
+        OutputFormat::Csv => csv_utils::write_csv(path, samples.iter().copied(), true),
+        OutputFormat::Jsonl => csv_utils::write_jsonl(path, samples.iter().copied(), true),
+        OutputFormat::Xlsx => csv_utils::write_xlsx(path, samples.iter().copied(), true),
         #[cfg(feature = "parquet")]
-        OutputFormat::Parquet => csv_utils::write_parquet(path, samples.iter(), true),
+        OutputFormat::Parquet => csv_utils::write_parquet(path, samples.iter().copied(), true),
         OutputFormat::JsonStdout | OutputFormat::TabStdout => unreachable!(),
     }
 }

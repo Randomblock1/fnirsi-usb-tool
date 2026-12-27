@@ -112,21 +112,15 @@ const RATE_PRESETS: &[(usize, &str)] = &[
 ];
 
 /// Advance the downsampling countdown by one sample and report whether this
-/// sample should be kept.
+/// sample should be kept: exactly one in `divider`, starting with the first.
 ///
-/// Equivalent to the old `counter.is_multiple_of(divider)` gate but replaces
-/// a per-sample integer division/modulo with a decrement, which is cheaper
-/// and keeps the sample rate independent of `counter`'s absolute value (it
-/// never has to be reset). `divider` must be at least 1 (true for every
-/// `RATE_PRESETS` entry), otherwise `divider - 1` underflows.
-///
-/// If `divider` changes between calls (the user picks a different rate
-/// preset mid-stream), the in-flight countdown just keeps ticking down from
-/// whatever value it already held, so the gate resynchronizes to the new
-/// period within at most one old-divider period.
-const fn decimate_gate(counter: &mut usize, divider: usize) -> bool {
-    let keep = *counter == 0;
-    *counter = if keep { divider - 1 } else { *counter - 1 };
+/// `divider` must be at least 1. The countdown is capped to the current period,
+/// so picking a faster rate mid-stream takes effect within one *new* period
+/// rather than waiting out the old one (10 s at 0.1 Hz over Bluetooth).
+fn decimate_gate(counter: &mut usize, divider: usize) -> bool {
+    let remaining = (*counter).min(divider - 1);
+    let keep = remaining == 0;
+    *counter = if keep { divider - 1 } else { remaining - 1 };
     keep
 }
 
@@ -270,6 +264,7 @@ impl FnirsiApp {
         self.paused = false;
         self.recording_ms = 0;
         self.duration_start_ms = 0;
+        self.sample_counter = 0;
         self.duration_limit = parse_duration_str(&self.duration_input);
 
         let (tx, rx) = mpsc::channel();
@@ -313,8 +308,7 @@ impl FnirsiApp {
 
     /// Export the current buffer in the specified format via a save dialog.
     fn export_with_format(&self, fmt: ExportFormat) {
-        let samples = self.plots.export_samples();
-        if samples.is_empty() {
+        if self.plots.is_empty() {
             return;
         }
 
@@ -326,7 +320,12 @@ impl FnirsiApp {
             .save_file();
 
         if let Some(path) = file {
-            let filtered = samples.iter().filter(|s| !s.voltage_v.is_nan());
+            let mut exported = 0_usize;
+            let filtered = self
+                .plots
+                .export_samples()
+                .filter(|s| !s.voltage_v.is_nan())
+                .inspect(|_| exported += 1);
             let result = match fmt {
                 ExportFormat::Csv => csv_utils::write_csv(&path, filtered, true),
                 ExportFormat::Jsonl => csv_utils::write_jsonl(&path, filtered, true),
@@ -336,7 +335,7 @@ impl FnirsiApp {
             };
             match result {
                 Ok(()) => {
-                    tracing::info!("Exported {} samples to {:?} ({ext})", samples.len(), path);
+                    tracing::info!("Exported {exported} samples to {path:?} ({ext})");
                 }
                 Err(e) => {
                     tracing::error!("Export failed: {e}");
@@ -505,10 +504,7 @@ impl FnirsiApp {
             let elapsed_ms = s.timestamp_ms.saturating_sub(self.duration_start_ms);
             if elapsed_ms >= limit.as_millis() as u64 {
                 tracing::info!("Duration limit reached ({limit:?}), pausing.");
-                self.status = format!(
-                    "Duration elapsed ({}), paused.",
-                    self.duration_input.trim()
-                );
+                self.status = format!("Duration elapsed ({}), paused.", self.duration_input.trim());
                 self.paused = true;
                 // Insert a NaN sentinel to visually break the plot line here.
                 let mut sentinel = s;
@@ -1331,7 +1327,6 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod decimate_gate_tests {
     use super::*;
@@ -1384,18 +1379,14 @@ mod decimate_gate_tests {
     }
 
     #[test]
-    fn decimate_gate_resyncs_after_divider_change() {
-        // Start at 1-in-5, take one sample (kept), then switch to 1-in-2
-        // mid-countdown. The in-flight countdown (4 remaining) should run
-        // out before the new period takes over, then settle into 1-in-2.
-        let mut counter = 0usize;
-        assert!(decimate_gate(&mut counter, 5)); // sample 0: kept, counter -> 4
-        assert!(!decimate_gate(&mut counter, 2)); // sample 1: counter 4 -> 3
-        assert!(!decimate_gate(&mut counter, 2)); // sample 2: counter 3 -> 2
-        assert!(!decimate_gate(&mut counter, 2)); // sample 3: counter 2 -> 1
-        assert!(!decimate_gate(&mut counter, 2)); // sample 4: counter 1 -> 0
-        assert!(decimate_gate(&mut counter, 2)); // sample 5: kept, counter -> 1
-        assert!(!decimate_gate(&mut counter, 2)); // sample 6
-        assert!(decimate_gate(&mut counter, 2)); // sample 7: kept, now on new period
+    fn decimate_gate_adopts_a_faster_rate_within_one_new_period() {
+        for (old, new) in [(100, 1), (100, 2), (50, 5), (5, 2)] {
+            let mut counter = 0usize;
+            assert!(decimate_gate(&mut counter, old));
+            let waited = (0..old)
+                .position(|_| decimate_gate(&mut counter, new))
+                .expect("a sample must be kept");
+            assert!(waited < new, "{old} -> {new}: waited {waited} samples");
+        }
     }
 }
