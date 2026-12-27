@@ -1,5 +1,9 @@
 # Mechanical-sympathy ideas
 
+> **Historical record.** These notes describe the code as of the pull request they came with.
+> The plot code has been restructured since; see
+> [Follow-up](mechanical-sympathy-results.md#follow-up-summaries-at-several-levels).
+
 Ideas for making this codebase work *with* the CPU — cache-friendly layout, branchless
 arithmetic, allocation-free steady state — in 100% safe Rust. The app is fast enough for
 normal use; most of these are craft, and each one says so honestly. Every idea in the tiers below was

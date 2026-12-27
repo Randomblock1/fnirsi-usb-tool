@@ -1,5 +1,9 @@
 # Mechanical-sympathy experiment results
 
+> **Historical record.** These notes describe the code as of the pull request they came with.
+> The plot code has been restructured since; see
+> [Follow-up](#follow-up-summaries-at-several-levels).
+
 Every non-refuted idea from [mechanical-sympathy-ideas.md](mechanical-sympathy-ideas.md)
 was implemented in its own isolated git worktree, then
 independently adversarially reviewed: diff read in full, tests and clippy re-run without
@@ -127,3 +131,31 @@ agents measured 3.1× for the bucket-center fold and ~40× for the summary-pyram
 isolation). The decode row is the honesty check: the reciprocal-multiply change is real at
 the instruction level (fdiv → fmul, ASM-verified) but invisible at wall-clock packet
 rates — exactly as predicted in the ideas doc.
+
+## Follow-up: summaries at several levels
+
+The pyramid had one level of 256-sample summaries, which left two gaps. Summaries only took over
+once a bucket spanned 256 samples, so just below that (~600k samples at the default window size)
+every plot still walked every sample. And energy and capacity weren't summarized at all.
+
+`history.rs` replaces it with two levels, of 32 and 1024 records, covering all channels. A bucket
+then never takes more than about 32 steps, up to tens of millions of records. That made the other
+layout work redundant: with so few records scanned per frame, it no longer matters how large they
+are, so the hot/cold split, the parallel side-buffers, and the fused multi-channel walk are gone in
+favour of one deque of 48-byte records.
+
+Whole-frame render of all plots, same machine (x86-64 Linux VM), two alternating rounds:
+
+| Samples | One level | Two levels |
+|---|---|---|
+| 200k | 3.3 / 3.4 ms | 0.5 / 1.3 ms |
+| 600k | 11.2 / 14.6 ms | 0.9 / 1.5 ms |
+| 1M | 6.7 / 7.4 ms | 1.3 / 1.7 ms |
+| 10M | 74 / 77 ms | 1.0 / 1.0 ms |
+
+```
+cargo test --release -p fnirsi-gui ab_frame -- --ignored --nocapture
+```
+
+*Lesson: the summaries made the work disappear, so extending them beat every optimization of the
+work itself, and paid for simpler code elsewhere.*
