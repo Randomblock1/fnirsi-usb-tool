@@ -8,8 +8,9 @@
 )]
 
 mod app;
-mod decimation;
+mod history;
 mod plots;
+mod reader;
 
 fn main() -> eframe::Result<()> {
     tracing_subscriber::fmt()
@@ -29,6 +30,6 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "FNIRSI Power Meter",
         options,
-        Box::new(|cc| Ok(Box::new(app::FnirsiApp::new(cc)))),
+        Box::new(|_| Ok(Box::<app::FnirsiApp>::default())),
     )
 }
