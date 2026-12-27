@@ -4,10 +4,10 @@ use serde::{Deserialize, Serialize};
 
 /// A single measurement sample from an FNIRSI USB power meter.
 ///
-/// Fields marked `#[serde(default)]` may be absent in BLE-originated files
-/// (which do not carry D+/D−, temperature, or raw ADC values). Missing fields
-/// deserialize to 0 / 0.0 rather than failing.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+/// Fields marked `#[serde(default)]` may be absent from files, because Bluetooth
+/// recordings carry no temperature or raw ADC values. Missing fields
+/// deserialize to zero rather than failing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct Sample {
     /// Timestamp in milliseconds (usually relative to stream start).
     pub timestamp_ms: u64,
@@ -17,10 +17,10 @@ pub struct Sample {
     pub current_a: f32,
     /// Power in watts (computed: voltage × current).
     pub power_w: f32,
-    /// D+ data line voltage in volts (USB only; 0.0 for BLE).
+    /// D+ data line voltage in volts.
     #[serde(default)]
     pub dp_v: f32,
-    /// D− data line voltage in volts (USB only; 0.0 for BLE).
+    /// D− data line voltage in volts.
     #[serde(default)]
     pub dn_v: f32,
     /// Temperature in degrees Celsius (USB only; 0.0 for BLE).

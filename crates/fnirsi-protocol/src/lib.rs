@@ -9,24 +9,26 @@
 //! FNIRSI USB power meter protocol library.
 //!
 //! This crate implements the communication protocol for FNIRSI FNB48, FNB48S,
-//! FNB58, C1, and FNAC28 USB power meters. It supports:
+//! FNB58, FNB-C2, C1, and FNAC28 USB power meters. It supports:
 //!
 //! - USB HID communication (via `hidapi`)
 //! - Bluetooth LE communication (via `btleplug`)
 //! - Measurement data decoding (voltage, current, D+/D−, temperature)
 //! - DFU firmware updates
+//! - Reading and writing recordings (CSV, JSONL, XLSX, Parquet, and `.cfn` import)
 
 pub mod ble;
 pub mod cfn;
 pub mod crc;
-pub mod csv_utils;
 pub mod device;
 pub mod dfu;
+pub mod files;
 pub mod protocol;
 pub mod sample;
+pub mod stream;
 pub mod usb;
 
 // Re-export key types at crate root for convenience.
-pub use device::{DeviceInfo, DeviceType};
+pub use device::{DeviceInfo, DeviceType, Transport};
 pub use protocol::ProtocolError;
 pub use sample::{Sample, SamplePacket};

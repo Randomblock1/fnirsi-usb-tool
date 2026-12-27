@@ -1,123 +1,150 @@
-//! Parser for `.cfn` offline recordings.
+//! Parser for `.cfn` recordings.
 //!
-//! CFN is a proprietary binary format used by the FNIRSI PC software to
-//! store captured measurement sessions.  Each file contains a sample rate,
-//! channel metadata, and a flat array of timestamped data points.
+//! CFN is the binary format the FNIRSI PC software uses for both real-time
+//! logs and offline memory dumps. All values are little-endian:
+//!
+//! - header: sample rate (`f64`, Hz), start current, stop current, and stop
+//!   time (`i32` each), channel count (`u16`)
+//! - per channel: type (`u16`), color (`u32`), and a flag byte which, if 1, is
+//!   followed by the channel's max and min (`f64` each)
+//! - point count (`u32`), then per point a time in seconds and one value per
+//!   channel (`f64` each)
+//!
+//! The layout was documented by
+//! [usbmeter-utils](https://github.com/didim99/usbmeter-utils).
 
 use crate::sample::Sample;
-use anyhow::{Context, Result, bail};
-use std::fs::File;
-use std::io::Read;
+use anyhow::{Context, Result};
+use std::path::Path;
 
-/// Read a little-endian `f64` from `buf` at `*offset`, advancing the offset.
-fn read_f64(buf: &[u8], offset: &mut usize) -> Result<f64> {
-    if *offset + 8 > buf.len() {
-        bail!("Unexpected EOF reading f64");
+/// Little-endian reader over a byte slice.
+struct Reader<'a>(&'a [u8]);
+
+impl Reader<'_> {
+    fn take<const N: usize>(&mut self) -> Result<[u8; N]> {
+        let (head, rest) = self
+            .0
+            .split_first_chunk()
+            .context("Unexpected end of CFN file")?;
+        self.0 = rest;
+        Ok(*head)
     }
-    let val = f64::from_le_bytes(buf[*offset..*offset + 8].try_into().unwrap());
-    *offset += 8;
-    Ok(val)
+
+    fn f64(&mut self) -> Result<f64> {
+        self.take().map(f64::from_le_bytes)
+    }
+
+    fn u32(&mut self) -> Result<u32> {
+        self.take().map(u32::from_le_bytes)
+    }
+
+    fn u16(&mut self) -> Result<u16> {
+        self.take().map(u16::from_le_bytes)
+    }
 }
 
-/// Read a little-endian `u32` from `buf` at `*offset`, advancing the offset.
-fn read_u32(buf: &[u8], offset: &mut usize) -> Result<u32> {
-    if *offset + 4 > buf.len() {
-        bail!("Unexpected EOF reading u32");
-    }
-    let val = u32::from_le_bytes(buf[*offset..*offset + 4].try_into().unwrap());
-    *offset += 4;
-    Ok(val)
+/// Read a `.cfn` file.
+pub fn read_cfn(path: &Path) -> Result<Vec<Sample>> {
+    parse(&std::fs::read(path).context("Failed to read CFN file")?)
 }
 
-/// Read a little-endian `u16` from `buf` at `*offset`, advancing the offset.
-fn read_u16(buf: &[u8], offset: &mut usize) -> Result<u16> {
-    if *offset + 2 > buf.len() {
-        bail!("Unexpected EOF reading u16");
-    }
-    let val = u16::from_le_bytes(buf[*offset..*offset + 2].try_into().unwrap());
-    *offset += 2;
-    Ok(val)
-}
+fn parse(data: &[u8]) -> Result<Vec<Sample>> {
+    let mut r = Reader(data);
 
-/// Read a single `u8` from `buf` at `*offset`, advancing the offset.
-fn read_u8(buf: &[u8], offset: &mut usize) -> Result<u8> {
-    if *offset + 1 > buf.len() {
-        bail!("Unexpected EOF reading u8");
-    }
-    let val = buf[*offset];
-    *offset += 1;
-    Ok(val)
-}
+    let _sample_rate = r.f64()?;
+    let _start_stop_conditions: [u8; 12] = r.take()?;
+    let channel_count = r.u16()?;
 
-/// Parse a `.cfn` file into a `Vec<Sample>` and the original sample rate.
-///
-/// Returns `(samples, sample_rate_hz)`.  A zero or negative sample rate in
-/// the file header is clamped to 100 Hz to prevent divide-by-zero errors.
-pub fn read_cfn(path: &std::path::Path) -> Result<(Vec<Sample>, f64)> {
-    let mut file = File::open(path).context("Failed to open CFN file")?;
-    let mut buf = Vec::new();
-    file.read_to_end(&mut buf).context("Failed to read file")?;
-
-    let mut offset = 0;
-
-    let sample_rate = read_f64(&buf, &mut offset)?;
-    let _start_curr = read_u32(&buf, &mut offset)?;
-    let _stop_curr = read_u32(&buf, &mut offset)?;
-    let _stop_time = read_u32(&buf, &mut offset)?;
-    let ch_count = read_u16(&buf, &mut offset)?;
-
-    let mut channel_types = Vec::new();
-    for _ in 0..ch_count {
-        let ch_type = read_u16(&buf, &mut offset)?;
-        channel_types.push(ch_type);
-
-        offset += 4; // skip 4 unknown bytes
-
-        let has_min_max = read_u8(&buf, &mut offset)?;
-        if has_min_max == 1 {
-            offset += 16; // skip min/max bounds (8 bytes each)
+    let mut channels = Vec::new();
+    for _ in 0..channel_count {
+        channels.push(r.u16()?);
+        let _color = r.u32()?;
+        if r.take()? == [1] {
+            let _max_min: [u8; 16] = r.take()?;
         }
     }
+    let has_power = channels.contains(&4);
 
-    let pts_count = read_u32(&buf, &mut offset)?;
-
-    let mut samples = Vec::with_capacity(pts_count as usize);
-    for _ in 0..pts_count {
-        let time = read_f64(&buf, &mut offset)?;
-
+    let point_count = r.u32()? as usize;
+    let point_size = 8 * (1 + channels.len());
+    // The count comes from the file, so don't trust it for the allocation.
+    let mut samples = Vec::with_capacity(point_count.min(r.0.len() / point_size));
+    for _ in 0..point_count {
         let mut sample = Sample {
-            timestamp_ms: (time * 1000.0) as u64,
-            voltage_v: 0.0,
-            current_a: 0.0,
-            dp_v: 0.0,
-            dn_v: 0.0,
-            temp_c: 0.0,
-            power_w: 0.0,
-            raw_voltage: 0,
-            raw_current: 0,
+            timestamp_ms: (r.f64()? * 1000.0).round() as u64,
+            ..Sample::default()
         };
-
-        for &ch_type in &channel_types {
-            let val = read_f64(&buf, &mut offset)? as f32;
-            match ch_type {
-                0 => sample.voltage_v = val,
-                1 => sample.current_a = val,
-                2 => sample.dp_v = val,
-                3 => sample.dn_v = val,
-                4 => sample.power_w = val,
-                // Accumulated capacity (5) and energy (6) are ignored;
-                // they are recalculated during playback.
+        for channel in &channels {
+            let value = r.f64()? as f32;
+            match channel {
+                0 => sample.voltage_v = value,
+                1 => sample.current_a = value,
+                2 => sample.dp_v = value,
+                3 => sample.dn_v = value,
+                4 => sample.power_w = value,
+                // Accumulated capacity (5) and energy (6) are recalculated
+                // from the samples.
                 _ => {}
             }
         }
+        if !has_power {
+            sample.power_w = sample.voltage_v * sample.current_a;
+        }
         samples.push(sample);
     }
+    Ok(samples)
+}
 
-    // Clamp to 100 Hz if the stored rate would cause division by zero.
-    let final_rate = if sample_rate <= 0.0 {
-        100.0
-    } else {
-        sample_rate
-    };
-    Ok((samples, final_rate))
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(channels: &[u16], point_count: u32, values: &[f64]) -> Vec<u8> {
+        let mut buf = 100.0_f64.to_le_bytes().to_vec();
+        buf.extend([0; 12]);
+        buf.extend((channels.len() as u16).to_le_bytes());
+        for (i, channel) in channels.iter().enumerate() {
+            buf.extend(channel.to_le_bytes());
+            buf.extend([0xFF; 4]);
+            // Give every other channel min/max bounds.
+            if i % 2 == 0 {
+                buf.push(1);
+                buf.extend([0; 16]);
+            } else {
+                buf.push(0);
+            }
+        }
+        buf.extend(point_count.to_le_bytes());
+        buf.extend(values.iter().flat_map(|v| v.to_le_bytes()));
+        buf
+    }
+
+    #[test]
+    fn reads_channels_in_file_order() {
+        // Current before voltage; accumulated energy (6) is skipped.
+        let data = file(
+            &[1, 0, 6, 2],
+            2,
+            &[0.0, 2.0, 5.0, 99.0, 0.6, 0.29, 1.0, 9.0, 99.0, 0.7],
+        );
+        let samples = parse(&data).unwrap();
+        assert_eq!(samples.len(), 2);
+        assert_eq!(
+            samples[1],
+            Sample {
+                timestamp_ms: 290, // 0.29 * 1000 is 289.99… and must not truncate
+                voltage_v: 9.0,
+                current_a: 1.0,
+                power_w: 9.0, // derived, as the file has no power channel
+                dp_v: 0.7,
+                ..Sample::default()
+            }
+        );
+    }
+
+    #[test]
+    fn rejects_truncated_files_without_huge_allocations() {
+        assert!(parse(&[]).is_err());
+        assert!(parse(&file(&[0], u32::MAX, &[0.0, 5.0])).is_err());
+    }
 }

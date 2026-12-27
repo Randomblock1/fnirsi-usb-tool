@@ -4,14 +4,12 @@
 //! packets carry four 15-byte measurement samples plus header and CRC bytes.
 
 use crate::crc;
-use crate::sample::Sample;
+use crate::sample::{Sample, SamplePacket};
 use thiserror::Error;
 
 /// Errors from packet decoding.
 #[derive(Debug, Error)]
 pub enum ProtocolError {
-    #[error("packet too short: expected 64 bytes, got {0}")]
-    PacketTooShort(usize),
     #[error("invalid header byte: expected 0xAA, got 0x{0:02X}")]
     InvalidHeader(u8),
     #[error("CRC mismatch: expected 0x{expected:02X}, got 0x{actual:02X}")]
@@ -31,32 +29,26 @@ const SAMPLE_SIZE: usize = 15;
 
 // --- Initialization commands (64 bytes each, including 0xAA header + CRC) ---
 
-/// Command AA81: initial identification/handshake.
-pub const CMD_INIT_AA81: [u8; 64] = {
-    let mut buf = [0u8; 64];
+/// Build a parameterless command report: `AA <command> 00… <crc>`.
+///
+/// `crc` is the DFU-variant CRC over the first 63 bytes, spelled out so the
+/// reports can be constants (a test checks them).
+const fn command(command: u8, crc: u8) -> [u8; PACKET_SIZE] {
+    let mut buf = [0; PACKET_SIZE];
     buf[0] = 0xAA;
-    buf[1] = 0x81;
-    buf[63] = 0x8E;
+    buf[1] = command;
+    buf[PACKET_SIZE - 1] = crc;
     buf
-};
+}
+
+/// Command AA81: initial identification/handshake.
+pub const CMD_INIT_AA81: [u8; PACKET_SIZE] = command(0x81, 0x8E);
 
 /// Command AA82: setup / request data stream.
-pub const CMD_SETUP_AA82: [u8; 64] = {
-    let mut buf = [0u8; 64];
-    buf[0] = 0xAA;
-    buf[1] = 0x82;
-    buf[63] = 0x96;
-    buf
-};
+pub const CMD_SETUP_AA82: [u8; PACKET_SIZE] = command(0x82, 0x96);
 
 /// Command AA83: keep-alive / continue data stream.
-pub const CMD_KEEPALIVE_AA83: [u8; 64] = {
-    let mut buf = [0u8; 64];
-    buf[0] = 0xAA;
-    buf[1] = 0x83;
-    buf[63] = 0x9E;
-    buf
-};
+pub const CMD_KEEPALIVE_AA83: [u8; PACKET_SIZE] = command(0x83, 0x9E);
 
 /// Packet type byte values.
 pub mod packet_type {
@@ -71,12 +63,13 @@ pub mod packet_type {
 /// FNB58/FNB48S: `[AA81, AA82, AA82]`
 /// FNB48/C1:     `[AA81, AA82, AA83]`
 #[must_use]
-pub fn init_commands(is_fnb58_variant: bool) -> Vec<[u8; 64]> {
-    if is_fnb58_variant {
-        vec![CMD_INIT_AA81, CMD_SETUP_AA82, CMD_SETUP_AA82]
+pub const fn init_commands(is_fnb58_variant: bool) -> [[u8; PACKET_SIZE]; 3] {
+    let last = if is_fnb58_variant {
+        CMD_SETUP_AA82
     } else {
-        vec![CMD_INIT_AA81, CMD_SETUP_AA82, CMD_KEEPALIVE_AA83]
-    }
+        CMD_KEEPALIVE_AA83
+    };
+    [CMD_INIT_AA81, CMD_SETUP_AA82, last]
 }
 
 /// Keep-alive interval for different device variants.
@@ -126,7 +119,7 @@ fn decode_sample(data: &[u8]) -> Sample {
 pub fn decode_data_packet(
     packet: &[u8; 64],
     validate_crc: bool,
-) -> Result<[Sample; 4], ProtocolError> {
+) -> Result<SamplePacket, ProtocolError> {
     if packet[0] != 0xAA {
         return Err(ProtocolError::InvalidHeader(packet[0]));
     }
@@ -143,35 +136,10 @@ pub fn decode_data_packet(
         }
     }
 
-    let mut samples = [Sample {
-        timestamp_ms: 0,
-        voltage_v: 0.0,
-        current_a: 0.0,
-        power_w: 0.0,
-        dp_v: 0.0,
-        dn_v: 0.0,
-        temp_c: 0.0,
-        raw_voltage: 0,
-        raw_current: 0,
-    }; 4];
-
-    for (i, sample) in samples.iter_mut().enumerate().take(SAMPLES_PER_PACKET) {
+    Ok(std::array::from_fn(|i| {
         let offset = 2 + i * SAMPLE_SIZE;
-        *sample = decode_sample(&packet[offset..offset + SAMPLE_SIZE]);
-    }
-
-    Ok(samples)
-}
-
-/// Try to decode a raw 64-byte buffer that might or might not be a data packet.
-///
-/// Returns `None` for non-data packets (e.g. info responses) instead of an error.
-#[must_use]
-pub fn try_decode_data_packet(packet: &[u8; 64], validate_crc: bool) -> Option<[Sample; 4]> {
-    if packet[0] != 0xAA || packet[1] != packet_type::DATA {
-        return None;
-    }
-    decode_data_packet(packet, validate_crc).ok()
+        decode_sample(&packet[offset..offset + SAMPLE_SIZE])
+    }))
 }
 
 #[cfg(test)]
@@ -277,11 +245,10 @@ mod tests {
     }
 
     #[test]
-    fn test_try_decode_returns_none_for_non_data() {
-        let mut pkt = [0u8; 64];
-        pkt[0] = 0xAA;
-        pkt[1] = 0x03;
-        assert!(try_decode_data_packet(&pkt, false).is_none());
+    fn test_command_crcs() {
+        for cmd in [CMD_INIT_AA81, CMD_SETUP_AA82, CMD_KEEPALIVE_AA83] {
+            assert_eq!(cmd[63], crc::dfu_crc(&cmd[..63]));
+        }
     }
 
     #[test]

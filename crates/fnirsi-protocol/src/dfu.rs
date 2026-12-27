@@ -6,7 +6,7 @@
 
 use crate::crc;
 use crate::protocol::PACKET_SIZE;
-use crate::usb::UsbError;
+use crate::usb::{self, UsbDevice, UsbError};
 use std::time::Duration;
 use thiserror::Error;
 use tracing::{debug, info};
@@ -18,12 +18,12 @@ pub enum DfuError {
     Usb(#[from] UsbError),
     #[error("hidapi error: {0}")]
     Hid(#[from] hidapi::HidError),
+    #[error("no device in firmware update mode found")]
+    DeviceNotFound,
     #[error("no response from device")]
     NoResponse,
     #[error("firmware file is empty")]
     EmptyFirmware,
-    #[error("firmware file too large: {0} bytes")]
-    FirmwareTooLarge(usize),
     #[error("failed to read firmware file: {0}")]
     IoError(#[from] std::io::Error),
 }
@@ -60,10 +60,7 @@ fn make_dfu_packet(ep: u8, param: u32, payload: &[u8]) -> [u8; PACKET_SIZE] {
     let mut buf = [0u8; PACKET_SIZE];
 
     buf[0] = ep;
-    buf[1] = param as u8;
-    buf[2] = (param >> 8) as u8;
-    buf[3] = (param >> 16) as u8;
-    buf[4] = (param >> 24) as u8;
+    buf[1..5].copy_from_slice(&param.to_le_bytes());
 
     let len = payload.len().min(MAX_DFU_PAYLOAD);
     buf[5..5 + len].copy_from_slice(&payload[..len]);
@@ -72,6 +69,13 @@ fn make_dfu_packet(ep: u8, param: u32, payload: &[u8]) -> [u8; PACKET_SIZE] {
     buf[PACKET_SIZE - 1] = crc::dfu_crc(&buf[..PACKET_SIZE - 1]);
 
     buf
+}
+
+/// Open the first device in DFU mode.
+pub fn open_device() -> Result<hidapi::HidDevice, DfuError> {
+    let devices = UsbDevice::list_dfu_devices()?;
+    let info = devices.first().ok_or(DfuError::DeviceNotFound)?;
+    Ok(usb::open(info)?)
 }
 
 /// Perform a full DFU firmware upload to an FNIRSI device.
@@ -93,12 +97,8 @@ pub fn flash_firmware(
     // Step 1: Start update (erase flash)
     info!("Erasing flash...");
     let mut start_payload = [0u8; 6];
-    start_payload[0] = firmware_version as u8;
-    start_payload[1] = (firmware_version >> 8) as u8;
-    start_payload[2] = fw_size as u8;
-    start_payload[3] = (fw_size >> 8) as u8;
-    start_payload[4] = (fw_size >> 16) as u8;
-    start_payload[5] = (fw_size >> 24) as u8;
+    start_payload[..2].copy_from_slice(&firmware_version.to_le_bytes());
+    start_payload[2..].copy_from_slice(&(fw_size as u32).to_le_bytes());
 
     let pkt = make_dfu_packet(EP_START_UPDATE, start_payload.len() as u32, &start_payload);
     write_and_wait_response(device, &pkt, ERASE_TIMEOUT)?;
@@ -145,11 +145,7 @@ fn write_and_wait_response(
     packet: &[u8; PACKET_SIZE],
     timeout: Duration,
 ) -> Result<(), DfuError> {
-    // Prepend report ID 0x00 for hidapi.
-    let mut buf = [0u8; PACKET_SIZE + 1];
-    buf[0] = 0x00;
-    buf[1..].copy_from_slice(packet);
-    device.write(&buf)?;
+    usb::write_report(device, packet)?;
 
     // Read response
     let mut response = [0u8; PACKET_SIZE];

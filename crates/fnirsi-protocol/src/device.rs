@@ -4,6 +4,7 @@
 //! protocol variant (FNB58-family vs FNB48-family).
 
 use serde::Serialize;
+use std::ffi::CString;
 use std::fmt;
 
 /// Known FNIRSI device types.
@@ -11,6 +12,8 @@ use std::fmt;
 pub enum DeviceType {
     Fnb48,
     Fnb48s,
+    /// Also covers the FNB-C2, which is indistinguishable over USB: it reports
+    /// the same VID/PID and product string and speaks the same protocol.
     Fnb58,
     C1,
     Fnac28,
@@ -25,6 +28,35 @@ impl fmt::Display for DeviceType {
             Self::C1 => write!(f, "C1"),
             Self::Fnac28 => write!(f, "FNAC28"),
         }
+    }
+}
+
+/// How a stream of samples reaches the host. Decides the native sample rate
+/// and which measurements exist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Transport {
+    #[default]
+    Usb,
+    Bluetooth,
+}
+
+impl Transport {
+    /// Nominal native sample rate.
+    #[must_use]
+    pub const fn sample_rate_hz(self) -> f64 {
+        match self {
+            Self::Usb => 100.0,
+            Self::Bluetooth => 10.0,
+        }
+    }
+}
+
+impl fmt::Display for Transport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Usb => "USB",
+            Self::Bluetooth => "Bluetooth",
+        })
     }
 }
 
@@ -84,7 +116,7 @@ pub struct DeviceInfo {
     pub product: Option<String>,
     pub serial: Option<String>,
     #[serde(skip)]
-    pub path: Option<Vec<u8>>,
+    pub path: Option<CString>,
 }
 
 impl fmt::Display for DeviceInfo {

@@ -12,14 +12,15 @@ An open-source Rust toolkit for [FNIRSI](https://www.fnirsi.cn/) USB power meter
 | FNB48  | `0483:003A` | USB HID |
 | FNB48S | `2E3C:0049` | USB HID |
 | FNB58  | `2E3C:5558` | USB HID, Bluetooth LE |
+| FNB-C2 | `2E3C:5558` | USB HID (shows up as FNB58) |
 | C1     | `0483:003B` | USB HID |
 | FNAC28 | `0483:003B` | USB HID |
 
-> **Note:** Only FNB58 support has been tested. Other devices should work but are unverified.
+> **Note:** Only the FNB58 has been tested with this tool. The FNB-C2 is known to use the same protocol. Other devices should work but are unverified.
 
 ## Features
 
-- **Live measurement streaming** — voltage, current, power, D+/D−, temperature at 100 Hz (USB) or 10 Hz (BLE)
+- **Live measurement streaming** — voltage, current, power, and D+/D− at 100 Hz (USB) or about 10 Hz (BLE), plus temperature over USB
 - **Multiple export formats** — CSV, JSON Lines (`.jsonl`), Excel (`.xlsx`), and optionally Parquet (`.parquet`)
 - **Native GUI** — real-time plots, configurable sample rate decimation, import/export, and energy accumulators (eframe/egui)
 - **Offline recording conversion** — convert FNIRSI `.cfn`, CSV, JSONL, XLSX, and optional Parquet files between supported formats
@@ -29,7 +30,7 @@ An open-source Rust toolkit for [FNIRSI](https://www.fnirsi.cn/) USB power meter
 
 ## Installation
 
-Requires a toolchain that support Rust 2024 edition.
+Requires a recent stable Rust toolchain.
 
 ```bash
 # Download
@@ -47,10 +48,10 @@ cargo install --path crates/fnirsi-gui --features parquet
 
 ### Linux Dependencies
 
-The eframe GUI requires system libraries for the graphics backend. On Debian/Ubuntu:
+USB, Bluetooth, and the GUI require system libraries. On Debian/Ubuntu:
 
 ```bash
-sudo apt install libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev
+sudo apt install pkg-config libudev-dev libdbus-1-dev libxkbcommon-dev libxkbcommon-x11-0
 ```
 
 ## Setup
@@ -116,3 +117,15 @@ fnirsi-cli convert recording.cfn output.parquet
 # Flash firmware
 fnirsi-cli flash Fnb58V1.11.ufn
 ```
+
+CSV and JSON Lines files are written continuously. XLSX and Parquet files are only complete once recording stops, so prefer the former for long unattended recordings.
+
+## Acknowledgements
+
+Protocol knowledge comes from these projects:
+
+- [baryluk/fnirsi-usb-power-data-logger](https://github.com/baryluk/fnirsi-usb-power-data-logger): USB protocol
+- [melnykai/fnb58-ble-logger](https://github.com/melnykai/fnb58-ble-logger): Bluetooth framing and captures
+- [yeckel/OpenFNB58](https://github.com/yeckel/OpenFNB58): Bluetooth D+/D− frames
+- [didim99/usbmeter-utils](https://github.com/didim99/usbmeter-utils): `.cfn` file format
+- [deadbeefcafe/fnirsi-usb-tool](https://github.com/deadbeefcafe/fnirsi-usb-tool): FNB-C2 compatibility

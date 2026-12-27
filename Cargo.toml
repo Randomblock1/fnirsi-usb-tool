@@ -5,6 +5,8 @@ members = ["crates/fnirsi-protocol", "crates/fnirsi-cli", "crates/fnirsi-gui"]
 [workspace.lints.clippy]
 pedantic = "warn"
 nursery = "warn"
+# `a.mul_add(b, c)` hides plain formulas, and is slower without hardware FMA.
+suboptimal_flops = { level = "allow", priority = 1 }
 
 [profile.release]
 lto = "thin"
