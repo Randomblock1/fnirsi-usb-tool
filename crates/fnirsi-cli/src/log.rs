@@ -265,7 +265,7 @@ static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 fn catch_interrupts() {
     std::thread::spawn(|| {
         let Ok(rt) = tokio::runtime::Builder::new_current_thread()
-            .enable_io()
+            .enable_all()
             .build()
         else {
             return;

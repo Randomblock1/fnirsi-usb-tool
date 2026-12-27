@@ -13,10 +13,14 @@ env:
 jobs:
   lint:
     runs-on: ubuntu-latest
+    env:
+      # Pinned because the workspace enables pedantic and nursery lints, which
+      # change with every release. Update it deliberately.
+      RUSTUP_TOOLCHAIN: "1.100.1"
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y libudev-dev libdbus-1-dev libxkbcommon-dev
-      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - run: rustup toolchain install $RUSTUP_TOOLCHAIN --profile minimal --component rustfmt,clippy
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
