@@ -24,7 +24,7 @@ fn ab_read_xlsx_50k() {
         .collect();
 
     let path = std::env::temp_dir().join(format!("fnirsi-ab-io-{}.xlsx", std::process::id()));
-    write_xlsx(&path, samples.iter(), true).unwrap();
+    write_xlsx(&path, samples.iter().copied(), true).unwrap();
 
     let mut total = std::time::Duration::ZERO;
     let iters = 5;

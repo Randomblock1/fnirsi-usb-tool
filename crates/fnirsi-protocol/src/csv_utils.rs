@@ -14,8 +14,8 @@ pub struct BleSampleView {
     pub power_w: f32,
 }
 
-impl From<&Sample> for BleSampleView {
-    fn from(s: &Sample) -> Self {
+impl From<Sample> for BleSampleView {
+    fn from(s: Sample) -> Self {
         Self {
             timestamp_ms: s.timestamp_ms,
             voltage_v: s.voltage_v,
@@ -28,15 +28,15 @@ impl From<&Sample> for BleSampleView {
 /// Write samples as CSV. When `include_usb_fields` is false (BLE mode), the
 /// `dp_v`, `dn_v`, `temp_c`, `raw_voltage`, and `raw_current` columns are
 /// omitted from both the header and every data row.
-pub fn write_csv<'a>(
+pub fn write_csv(
     path: &std::path::Path,
-    samples: impl Iterator<Item = &'a Sample>,
+    samples: impl Iterator<Item = Sample>,
     include_usb_fields: bool,
 ) -> anyhow::Result<()> {
     let mut wtr = csv::Writer::from_path(path)?;
     for s in samples {
         if include_usb_fields {
-            wtr.serialize(s)?;
+            wtr.serialize(&s)?;
         } else {
             wtr.serialize(BleSampleView::from(s))?;
         }
@@ -47,16 +47,16 @@ pub fn write_csv<'a>(
 
 /// Write samples as JSON Lines. When `include_usb_fields` is false, USB-only
 /// fields (`dp_v`, `dn_v`, `temp_c`, `raw_voltage`, `raw_current`) are omitted.
-pub fn write_jsonl<'a>(
+pub fn write_jsonl(
     path: &std::path::Path,
-    samples: impl Iterator<Item = &'a Sample>,
+    samples: impl Iterator<Item = Sample>,
     include_usb_fields: bool,
 ) -> anyhow::Result<()> {
     let file = std::fs::File::create(path)?;
     let mut wtr = std::io::BufWriter::new(file);
     for s in samples {
         if include_usb_fields {
-            serde_json::to_writer(&mut wtr, s)?;
+            serde_json::to_writer(&mut wtr, &s)?;
         } else {
             serde_json::to_writer(&mut wtr, &BleSampleView::from(s))?;
         }
@@ -96,9 +96,9 @@ pub fn read_jsonl(path: &std::path::Path) -> anyhow::Result<Vec<Sample>> {
 }
 
 /// Write samples as an XLSX spreadsheet. When `include_usb_fields` is false, USB-only columns are omitted.
-pub fn write_xlsx<'a>(
+pub fn write_xlsx(
     path: &std::path::Path,
-    samples: impl Iterator<Item = &'a Sample>,
+    samples: impl Iterator<Item = Sample>,
     include_usb_fields: bool,
 ) -> anyhow::Result<()> {
     let mut workbook = rust_xlsxwriter::Workbook::new();
@@ -207,9 +207,9 @@ pub fn read_xlsx(path: &std::path::Path) -> anyhow::Result<Vec<Sample>> {
 
 /// Write samples as Parquet. Available with the `parquet` feature.
 #[cfg(feature = "parquet")]
-pub fn write_parquet<'a>(
+pub fn write_parquet(
     path: &std::path::Path,
-    samples: impl Iterator<Item = &'a Sample>,
+    samples: impl Iterator<Item = Sample>,
     include_usb_fields: bool,
 ) -> anyhow::Result<()> {
     use arrow_array::{ArrayRef, Float32Array, RecordBatch, UInt32Array, UInt64Array};
@@ -217,7 +217,7 @@ pub fn write_parquet<'a>(
     use parquet::arrow::ArrowWriter;
     use std::sync::Arc;
 
-    let samples: Vec<&Sample> = samples.collect();
+    let samples: Vec<Sample> = samples.collect();
 
     let mut fields = vec![
         Field::new("timestamp_ms", DataType::UInt64, false),
@@ -443,7 +443,7 @@ mod jsonl_tests {
         let samples = samples();
         let path = temp_path("jsonl-usb");
 
-        write_jsonl(&path, samples.iter(), true).unwrap();
+        write_jsonl(&path, samples.iter().copied(), true).unwrap();
         let decoded = read_jsonl(&path).unwrap();
         let _ = std::fs::remove_file(&path);
 
@@ -466,7 +466,7 @@ mod jsonl_tests {
         let samples = samples();
         let path = temp_path("jsonl-ble");
 
-        write_jsonl(&path, samples.iter(), false).unwrap();
+        write_jsonl(&path, samples.iter().copied(), false).unwrap();
         let decoded = read_jsonl(&path).unwrap();
         let _ = std::fs::remove_file(&path);
 
@@ -527,7 +527,7 @@ mod tests {
             std::process::id()
         ));
 
-        write_parquet(&path, samples.iter(), true).unwrap();
+        write_parquet(&path, samples.iter().copied(), true).unwrap();
         let decoded = read_parquet(&path).unwrap();
         let _ = std::fs::remove_file(&path);
 
@@ -565,7 +565,7 @@ mod tests {
             std::process::id()
         ));
 
-        write_parquet(&path, samples.iter(), false).unwrap();
+        write_parquet(&path, samples.iter().copied(), false).unwrap();
         let decoded = read_parquet(&path).unwrap();
         let _ = std::fs::remove_file(&path);
 
@@ -614,7 +614,7 @@ mod xlsx_tests {
         }];
 
         let path = temp_path("full");
-        write_xlsx(&path, samples.iter(), true).unwrap();
+        write_xlsx(&path, samples.iter().copied(), true).unwrap();
         let decoded = read_xlsx(&path).unwrap();
         let _ = std::fs::remove_file(&path);
 
@@ -648,7 +648,7 @@ mod xlsx_tests {
         }];
 
         let path = temp_path("ble");
-        write_xlsx(&path, samples.iter(), false).unwrap();
+        write_xlsx(&path, samples.iter().copied(), false).unwrap();
         let decoded = read_xlsx(&path).unwrap();
         let _ = std::fs::remove_file(&path);
 
@@ -716,4 +716,3 @@ mod xlsx_tests {
         assert_eq!(s.raw_current, 130_000);
     }
 }
-

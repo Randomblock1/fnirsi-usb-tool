@@ -115,7 +115,8 @@ impl PlotState {
         }
         let plot_sample = PlotSample::from(sample);
         self.all_samples.push_back(plot_sample);
-        self.raw_adc.push_back((sample.raw_voltage, sample.raw_current));
+        self.raw_adc
+            .push_back((sample.raw_voltage, sample.raw_current));
         self.energy_wh.push_back(energy_wh as f32);
         self.capacity_mah.push_back(capacity_mah as f32);
         self.pyramid.push(&plot_sample);
@@ -159,7 +160,8 @@ impl PlotState {
     pub fn push_unlimited(&mut self, sample: &Sample, energy_wh: f64, capacity_mah: f64) {
         let plot_sample = PlotSample::from(sample);
         self.all_samples.push_back(plot_sample);
-        self.raw_adc.push_back((sample.raw_voltage, sample.raw_current));
+        self.raw_adc
+            .push_back((sample.raw_voltage, sample.raw_current));
         self.energy_wh.push_back(energy_wh as f32);
         self.capacity_mah.push_back(capacity_mah as f32);
         self.pyramid.push(&plot_sample);
@@ -253,9 +255,9 @@ impl PlotState {
     }
 
     /// Rebuild full protocol [`Sample`]s for export by zipping the hot buffer
-    /// back together with the parallel raw-ADC side-buffer. Cold path — only
-    /// reached from the export dialog, so the allocation is fine.
-    pub fn export_samples(&self) -> Vec<Sample> {
+    /// back together with the parallel raw-ADC side-buffer. Lazy, because at the
+    /// 1 GB preset a materialized copy would cost another ~800 MB.
+    pub fn export_samples(&self) -> impl Iterator<Item = Sample> + '_ {
         self.all_samples
             .iter()
             .zip(&self.raw_adc)
@@ -270,7 +272,6 @@ impl PlotState {
                 raw_voltage,
                 raw_current,
             })
-            .collect()
     }
 
     /// Draw all enabled plots in a responsive grid layout.
@@ -675,8 +676,7 @@ impl PlotState {
             );
         }
 
-        let mut pts: [Vec<[f64; 2]>; N] =
-            std::array::from_fn(|_| Vec::with_capacity(buckets * 2));
+        let mut pts: [Vec<[f64; 2]>; N] = std::array::from_fn(|_| Vec::with_capacity(buckets * 2));
 
         for b in 0..buckets {
             let (local_start, local_end) = bucket_bounds(b, slice_len, buckets);
@@ -778,7 +778,11 @@ impl PlotState {
     }
 
     /// Look up the sample value nearest to the given X (seconds) coordinate.
-    fn value_from_samples(&self, extract: impl Fn(&PlotSample) -> f64, x: f64) -> Option<(f64, f64)> {
+    fn value_from_samples(
+        &self,
+        extract: impl Fn(&PlotSample) -> f64,
+        x: f64,
+    ) -> Option<(f64, f64)> {
         if self.all_samples.is_empty() || x < 0.0 {
             return None;
         }
@@ -1015,7 +1019,9 @@ mod partition_point_tests {
         // Old `binary_search_by_key` would return an unspecified index among the three 3000ms
         // duplicates; `partition_point` deterministically picks the first one (index 1, v=3.1).
         let state = duplicate_fixture();
-        let (t, v) = state.value_from_samples(|s| f64::from(s.voltage_v), 3.0).unwrap();
+        let (t, v) = state
+            .value_from_samples(|s| f64::from(s.voltage_v), 3.0)
+            .unwrap();
         assert_eq!(t, 3.0);
         // Compare via the same f32->f64 widening the code under test uses: 3.1_f32 is not
         // exactly representable, so a bare `3.1` f64 literal would never match.
@@ -1027,7 +1033,9 @@ mod partition_point_tests {
         // No exact match at 3500ms: both old (`Err(i)`) and new (`partition_point`) resolve to
         // the next sample at 4000ms.
         let state = duplicate_fixture();
-        let (t, v) = state.value_from_samples(|s| f64::from(s.voltage_v), 3.5).unwrap();
+        let (t, v) = state
+            .value_from_samples(|s| f64::from(s.voltage_v), 3.5)
+            .unwrap();
         assert_eq!(t, 4.0);
         assert_eq!(v, 4.0);
     }
@@ -1037,7 +1045,9 @@ mod partition_point_tests {
         // 1500ms is before the first sample (2000ms) but within the 1000ms hover tolerance;
         // clamps to index 0, identical to the old code's `Err(0)` case.
         let state = duplicate_fixture();
-        let (t, v) = state.value_from_samples(|s| f64::from(s.voltage_v), 1.5).unwrap();
+        let (t, v) = state
+            .value_from_samples(|s| f64::from(s.voltage_v), 1.5)
+            .unwrap();
         assert_eq!(t, 2.0);
         assert_eq!(v, 2.0);
     }
@@ -1047,7 +1057,9 @@ mod partition_point_tests {
         // 10500ms is after the last sample (10000ms) but within the 1000ms hover tolerance;
         // clamps to the last index, identical to the old code's `Err(len)` case.
         let state = duplicate_fixture();
-        let (t, v) = state.value_from_samples(|s| f64::from(s.voltage_v), 10.5).unwrap();
+        let (t, v) = state
+            .value_from_samples(|s| f64::from(s.voltage_v), 10.5)
+            .unwrap();
         assert_eq!(t, 10.0);
         assert_eq!(v, 10.0);
     }
@@ -1056,7 +1068,9 @@ mod partition_point_tests {
     fn value_from_samples_exact_hit_on_unique_timestamp_is_unchanged() {
         // No duplicates at the last timestamp, so this is deterministic both old and new.
         let state = duplicate_fixture();
-        let (t, v) = state.value_from_samples(|s| f64::from(s.voltage_v), 10.0).unwrap();
+        let (t, v) = state
+            .value_from_samples(|s| f64::from(s.voltage_v), 10.0)
+            .unwrap();
         assert_eq!(t, 10.0);
         assert_eq!(v, 10.0);
     }
@@ -1089,9 +1103,9 @@ mod bucket_bounds_tests {
         vec![
             (0, 1),
             (1, 1),
-            (10, 4),   // exact: slice_len % buckets == 0
-            (10, 3),   // inexact: remainder distributed across leading buckets
-            (3, 10),   // slice_len < buckets: most buckets are empty
+            (10, 4), // exact: slice_len % buckets == 0
+            (10, 3), // inexact: remainder distributed across leading buckets
+            (3, 10), // slice_len < buckets: most buckets are empty
             (1, 10),
             (1000, 7),
             (2_000_003, 4096),
@@ -1340,7 +1354,10 @@ mod points_from_deque_tests {
             // black_box keeps the allocation from being optimized away (this is the cost
             // being measured) and prevents clippy folding it into a non-allocating count.
             let widened = std::hint::black_box(
-                ps.energy_wh.iter().map(|&v| f64::from(v)).collect::<Vec<f64>>(),
+                ps.energy_wh
+                    .iter()
+                    .map(|&v| f64::from(v))
+                    .collect::<Vec<f64>>(),
             );
             alloc_sink += widened.len();
         }
@@ -1391,7 +1408,7 @@ mod raw_adc_split_tests {
             state.push(s, 0.0, 0.0);
         }
 
-        let exported = state.export_samples();
+        let exported = state.export_samples().collect::<Vec<_>>();
         assert_eq!(exported.len(), inputs.len());
         for (out, inp) in exported.iter().zip(&inputs) {
             assert_eq!(out.timestamp_ms, inp.timestamp_ms);
@@ -1411,7 +1428,11 @@ mod raw_adc_split_tests {
     fn capacity_eviction_keeps_buffers_in_lockstep() {
         let mut state = PlotState::new(3);
         for i in 0..10u64 {
-            state.push(&sample(i * 10, i as f32, i as u32, (i * 2) as u32), 0.0, 0.0);
+            state.push(
+                &sample(i * 10, i as f32, i as u32, (i * 2) as u32),
+                0.0,
+                0.0,
+            );
         }
         assert_eq!(state.sample_count(), 3);
         assert_eq!(state.all_samples.len(), state.raw_adc.len());
@@ -1419,7 +1440,7 @@ mod raw_adc_split_tests {
         assert_eq!(state.all_samples.len(), state.capacity_mah.len());
 
         // Only the three newest survive, and their raw ADC stays aligned.
-        let exported = state.export_samples();
+        let exported = state.export_samples().collect::<Vec<_>>();
         assert_eq!(exported[0].timestamp_ms, 70);
         assert_eq!(exported[0].raw_voltage, 7);
         assert_eq!(exported[0].raw_current, 14);
@@ -1431,7 +1452,11 @@ mod raw_adc_split_tests {
     fn set_capacity_drains_all_buffers_in_lockstep() {
         let mut state = PlotState::new(100);
         for i in 0..10u64 {
-            state.push_unlimited(&sample(i * 10, i as f32, i as u32, (i * 2) as u32), 0.0, 0.0);
+            state.push_unlimited(
+                &sample(i * 10, i as f32, i as u32, (i * 2) as u32),
+                0.0,
+                0.0,
+            );
         }
         state.set_capacity(4);
         assert_eq!(state.sample_count(), 4);
@@ -1439,7 +1464,7 @@ mod raw_adc_split_tests {
         assert_eq!(state.raw_adc.len(), state.energy_wh.len());
         assert_eq!(state.energy_wh.len(), state.capacity_mah.len());
 
-        let exported = state.export_samples();
+        let exported = state.export_samples().collect::<Vec<_>>();
         assert_eq!(exported.first().unwrap().timestamp_ms, 60);
         assert_eq!(exported.first().unwrap().raw_voltage, 6);
         assert_eq!(exported.last().unwrap().raw_voltage, 9);
@@ -1452,7 +1477,7 @@ mod raw_adc_split_tests {
         state.clear();
         assert!(state.is_empty());
         assert!(state.raw_adc.is_empty());
-        assert!(state.export_samples().is_empty());
+        assert!(state.export_samples().collect::<Vec<_>>().is_empty());
     }
 }
 
@@ -1555,7 +1580,10 @@ mod fused_decimation_tests {
 
         assert_eq!(lane.len(), 3);
         // Bucket 0 (idx 0..3, center idx 1): NaN ignored → lo 1 / hi 2.
-        assert!(points_eq(&lane[..2], &[[t(1), 1.0], [t(1), 2.0]]), "{lane:?}");
+        assert!(
+            points_eq(&lane[..2], &[[t(1), 1.0], [t(1), 2.0]]),
+            "{lane:?}"
+        );
         // Bucket 1 (idx 3..6, center idx 4): all NaN → sentinel with NaN y.
         assert!(coord_eq(lane[2][0], t(4)), "{lane:?}");
         assert!(lane[2][1].is_nan(), "{lane:?}");
@@ -1569,8 +1597,16 @@ mod fused_decimation_tests {
         let n = 1500usize;
         let samples: Vec<Sample> = (0..n)
             .map(|i| {
-                let v = if i % 71 == 0 { f32::NAN } else { (i % 97) as f32 };
-                let dp = if i % 50 == 0 { f32::NAN } else { (i % 53) as f32 };
+                let v = if i % 71 == 0 {
+                    f32::NAN
+                } else {
+                    (i % 97) as f32
+                };
+                let dp = if i % 50 == 0 {
+                    f32::NAN
+                } else {
+                    (i % 53) as f32
+                };
                 let dn = (i % 31) as f32;
                 mk(i as u64, v, dp, dn)
             })
@@ -1855,13 +1891,25 @@ mod decimation_parity_tests {
                     f64::NAN,
                 ]);
             } else if min_idx <= max_idx {
-                pts.push([st.all_samples[min_idx].timestamp_ms as f64 / 1000.0, min_val]);
+                pts.push([
+                    st.all_samples[min_idx].timestamp_ms as f64 / 1000.0,
+                    min_val,
+                ]);
                 if min_idx != max_idx {
-                    pts.push([st.all_samples[max_idx].timestamp_ms as f64 / 1000.0, max_val]);
+                    pts.push([
+                        st.all_samples[max_idx].timestamp_ms as f64 / 1000.0,
+                        max_val,
+                    ]);
                 }
             } else {
-                pts.push([st.all_samples[max_idx].timestamp_ms as f64 / 1000.0, max_val]);
-                pts.push([st.all_samples[min_idx].timestamp_ms as f64 / 1000.0, min_val]);
+                pts.push([
+                    st.all_samples[max_idx].timestamp_ms as f64 / 1000.0,
+                    max_val,
+                ]);
+                pts.push([
+                    st.all_samples[min_idx].timestamp_ms as f64 / 1000.0,
+                    min_val,
+                ]);
             }
         }
         pts
