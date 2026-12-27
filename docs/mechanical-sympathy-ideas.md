@@ -2,7 +2,7 @@
 
 Ideas for making this codebase work *with* the CPU — cache-friendly layout, branchless
 arithmetic, allocation-free steady state — in 100% safe Rust. The app is fast enough for
-normal use; most of these are craft, and each one says so honestly. Every idea below was
+normal use; most of these are craft, and each one says so honestly. Every idea in the tiers below was
 adversarially verified against the real code (several by compiling candidate patterns with
 `rustc -O` and comparing assembly); the refuted ones are kept at the bottom because *why
 they fail* is half the lesson.
@@ -82,15 +82,19 @@ division is the one arithmetic op that stayed expensive).*
 ### B3. A `DeviceMessage::Sample(Sample)` variant for BLE
 [app.rs:1165](crates/fnirsi-gui/src/app.rs:1165) — `vec![sample]` heap-allocates per BLE
 notification purely to satisfy the batch-shaped `Samples(Vec<Sample>)` variant; LLVM cannot
-elide it because the Vec crosses the channel. `Sample` is `Copy` and 40 B; the enum is
-already ~104 B wide because of `Connected(DeviceInfo)`, so an inline variant widens nothing.
+elide it because the Vec crosses the channel. `Sample` is `Copy` and 40 B, so that
+variant fits inside the enum's existing ~104 B (`Connected(DeviceInfo)` is the largest).
 (The USB side's `samples.to_vec()` at [app.rs:1077](crates/fnirsi-gui/src/app.rs:1077) could
-similarly become a `SamplePacket([Sample; 4])` variant.) *Impact: negligible (10 Hz).
+similarly become a `SamplePacket([Sample; 4])` variant, which does widen the enum to 168 B.) *Impact: negligible (10 Hz).
 Complexity: small. Teaching: high (don't heap-wrap one Copy value to fit a batch API).*
 
 ## Tier C — cold paths and pure craft
 
-### C1. Multiply by reciprocal constants in `decode_sample`
+### C1. Multiply by reciprocal constants in `decode_sample` — tried, reverted
+**Reverted:** the 1 ulp difference mentioned below is not harmless here. It makes ~30% of V/I
+and ~57% of D+/D− readings print as `0.66200006` instead of `0.662` in text exports, for no
+measurable gain.
+
 [protocol.rs:103-113](crates/fnirsi-protocol/src/protocol.rs:103) — five f32 divisions by
 constants per sample. **Verified empirically: LLVM does *not* fold `x / C` into `x * (1/C)`
 without fast-math** (the results can differ by 1 ulp), so this is a real codegen change —
@@ -131,7 +135,9 @@ allocation per row removed. *Impact: low. Complexity: trivial.*
 **never read** (`generation` is the counter actually consumed). Not a perf change — the
 verifier reframed it as hygiene: misleadingly-named dead state. *Trivial.*
 
-## Promising but not yet adversarially verified
+## Larger ideas (not yet verified when this list was written)
+
+Outcomes are in [mechanical-sympathy-results.md](mechanical-sympathy-results.md).
 
 - **Bucket-center min/max decimation (branchless).** Buckets are ~¼ pixel wide
   (`max_points = width × 8`, two points per bucket), so emitting both extremes at the
