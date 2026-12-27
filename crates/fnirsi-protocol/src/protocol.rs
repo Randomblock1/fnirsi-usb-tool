@@ -89,13 +89,6 @@ pub const fn keepalive_interval(is_fnb58_variant: bool) -> std::time::Duration {
     }
 }
 
-/// Raw voltage/current LSB = 10 uV / 10 uA.
-const VI_SCALE: f32 = 1.0 / 100_000.0;
-/// Raw D+/D- LSB = 1 mV.
-const DATA_LINE_SCALE: f32 = 1.0 / 1_000.0;
-/// Raw temperature LSB = 0.1 degC.
-const TEMP_SCALE: f32 = 1.0 / 10.0;
-
 /// Decode a single 15-byte sample from within a data packet.
 fn decode_sample(data: &[u8]) -> Sample {
     debug_assert!(data.len() >= SAMPLE_SIZE);
@@ -107,17 +100,21 @@ fn decode_sample(data: &[u8]) -> Sample {
     // data[12] is an unknown constant (always 0x01).
     let temp_raw = u16::from_le_bytes([data[13], data[14]]);
 
-    let voltage_v = raw_voltage as f32 * VI_SCALE;
-    let current_a = raw_current as f32 * VI_SCALE;
+    // Divide rather than multiply by a reciprocal constant: division is correctly
+    // rounded, so each value is the f32 nearest to its decimal reading and prints
+    // back as exactly that ("0.662"). A reciprocal is off by one ulp for a third of
+    // readings, which leaks into every text export as "0.66200006".
+    let voltage_v = raw_voltage as f32 / 100_000.0;
+    let current_a = raw_current as f32 / 100_000.0;
 
     Sample {
         timestamp_ms: 0,
         voltage_v,
         current_a,
         power_w: voltage_v * current_a,
-        dp_v: f32::from(dp_raw) * DATA_LINE_SCALE,
-        dn_v: f32::from(dn_raw) * DATA_LINE_SCALE,
-        temp_c: f32::from(temp_raw) * TEMP_SCALE,
+        dp_v: f32::from(dp_raw) / 1_000.0,
+        dn_v: f32::from(dn_raw) / 1_000.0,
+        temp_c: f32::from(temp_raw) / 10.0,
         raw_voltage,
         raw_current,
     }
@@ -215,6 +212,23 @@ mod tests {
         assert!((s.dp_v - 2.9).abs() < 1e-3);
         assert!((s.dn_v - 0.1).abs() < 1e-3);
         assert!((s.temp_c - 25.0).abs() < 1e-1);
+    }
+
+    /// Decoded values must print as the decimal the meter displays, because text
+    /// exports use the shortest representation that round-trips.
+    #[test]
+    fn test_decoded_values_print_as_exact_decimals() {
+        let decimals = |v: f32| v.to_string().split('.').nth(1).map_or(0, str::len);
+        for raw in (0..2_500_000_u32).step_by(997) {
+            let small = (raw % 3_300) as u16;
+            let pkt = make_test_packet(raw, raw / 3, small, small / 2, small % 1_000);
+            let s = decode_data_packet(&pkt, true).unwrap()[0];
+            assert!(decimals(s.voltage_v) <= 5, "voltage {}", s.voltage_v);
+            assert!(decimals(s.current_a) <= 5, "current {}", s.current_a);
+            assert!(decimals(s.dp_v) <= 3, "D+ {}", s.dp_v);
+            assert!(decimals(s.dn_v) <= 3, "D- {}", s.dn_v);
+            assert!(decimals(s.temp_c) <= 1, "temp {}", s.temp_c);
+        }
     }
 
     #[test]
